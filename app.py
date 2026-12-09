@@ -201,5 +201,3 @@ if __name__ == "__main__":
     pw = os.getenv("APP_PASS")
     demo.queue().launch(server_name="0.0.0.0", share=bool(os.getenv("SHARE")),
                         auth=("parent", pw) if pw else None)
-
-                        auth=("parent", pw) if pw else None)
