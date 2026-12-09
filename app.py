@@ -20,6 +20,7 @@ _models = {}
 DRIVE = os.getenv("DRIVE_DIR", "/content/drive/MyDrive/recordings")
 
 
+
 def drive_files():
     return sorted(p for p in glob.glob(DRIVE + "/*")
                   if p.lower().endswith((".mp3", ".m4a", ".wav", ".aac", ".ogg", ".mp4", ".flac")))
@@ -110,10 +111,23 @@ def transcribe(pcm, spans, progress):
     return segs
 
 
-def run(f, d, thr, full, kws, progress=gr.Progress()):
-    if not (f or d):
+def fetch(url):
+    import gdown
+    out = os.path.join(tempfile.mkdtemp(), "rec")
+    p = gdown.download(url.strip(), out, quiet=True, fuzzy=True)
+    if not p or not os.path.exists(p):
+        raise gr.Error("לא הצלחתי להוריד. בדקו שהשיתוף הוא 'כל מי שיש לו את הקישור' ושהקישור מלא")
+    return p
+
+
+def run(f, d, url, thr, full, kws, progress=gr.Progress()):
+    if not (f or d or url):
         raise gr.Error("בחרו קובץ הקלטה")
-    path = d or (f if isinstance(f, str) else f.name)
+    if url and url.strip():
+        progress(0, desc="מוריד מהדרייב")
+        path = fetch(url)
+    else:
+        path = d or (f if isinstance(f, str) else f.name)
     progress(0, desc="טוען את ההקלטה")
     pcm = load(path)
     dur = len(pcm) / SR
@@ -168,6 +182,7 @@ with gr.Blocks(title="סורק הקלטות גן") as demo:
     dd = gr.Dropdown(choices=drive_files(), label="או בחרו הקלטה מתיקיית recordings ב-Google Drive")
     rf = gr.Button("רענון רשימת הקבצים מהדרייב", size="sm")
     rf.click(lambda: gr.update(choices=drive_files()), None, dd)
+    url = gr.Textbox(label="או הדביקו קישור שיתוף של קובץ מ-Google Drive (כל מי שיש לו את הקישור)")
     thr = gr.Slider(0.15, 0.7, 0.35, step=0.05, label="סף זיהוי (נמוך יותר = יותר התראות)")
     full = gr.Checkbox(label="תמלל את כל היום (איטי יותר, מאפשר חיפוש מילים בכל ההקלטה)")
     kws = gr.Textbox(KEYWORDS, label="מילים לחיפוש בתמלול, מופרדות בפסיק")
@@ -179,10 +194,12 @@ with gr.Blocks(title="סורק הקלטות גן") as demo:
     clip = gr.Audio(label="הקטע", type="filepath")
     seg = gr.Textbox(label="תמלול סביב הרגע", lines=6)
     dl = gr.File(label="תמלול מלא")
-    go.click(run, [f, dd, thr, full, kws], [plot, table, sel, dl, st, info])
+    go.click(run, [f, dd, url, thr, full, kws], [plot, table, sel, dl, st, info])
     sel.change(pick, [sel, st], [clip, seg])
 
 if __name__ == "__main__":
     pw = os.getenv("APP_PASS")
     demo.queue().launch(server_name="0.0.0.0", share=bool(os.getenv("SHARE")),
+                        auth=("parent", pw) if pw else None)
+
                         auth=("parent", pw) if pw else None)
