@@ -12,13 +12,14 @@ from faster_whisper import WhisperModel
 tf.config.set_visible_devices([], "GPU")  # YAMNet רץ מהר גם על מעבד רגיל; ה-GPU נשאר ל-Whisper
 SR, HOP, WIN = 16000, 0.48, 0.96
 GPU = subprocess.run("nvidia-smi", shell=True, capture_output=True).returncode == 0
-WHISPER = os.getenv("WHISPER_MODEL", "ivrit-ai/whisper-large-v3-turbo-ct2" if GPU else "small")
+WHISPER = os.getenv("WHISPER_MODEL", "ivrit-ai/whisper-large-v3-turbo-ct2")
+AF = "highpass=f=120,lowpass=f=7500,dynaudnorm=f=150:g=15"  # מחזק דיבור שקט לפני התמלול
+BAD = re.compile(r"[A-Za-z\u3040-\u9fff\uac00-\ud7af]")  # תמלול עברית לא אמור להכיל אנגלית או סינית
 TARGETS = {"Screaming": "צרחה", "Shout": "צעקה", "Yell": "צעקה", "Baby cry, infant cry": "בכי",
            "Crying, sobbing": "בכי", "Whimper": "יבבה", "Wail, moan": "יללה", "Slap, smack": "חבטה או סטירה"}
-KEYWORDS = "תשתוק, שתוק, שתקי, סתום, מטומטם, טיפש, תפסיק לבכות, אני אתן לך, מכה, תיכף תקבל, אורי, שקט, מטומטמת, טיפשה, די, רע, רעה, מעצבן, מעצבנת" 
+KEYWORDS = "תשתוק, שתוק, שתקי, סתום, מטומטם, טיפש, תפסיק לבכות, אני אתן לך, מכה, תיכף תקבל, אורי, שקט, מטומטמת, טיפשה, די, רע, רעה, מעצבן, מעצבנת, תשתקי, תסתום, תסתמי, סתמי, תפסיקי לבכות, אידיוט, אידיוטית, דפוק, חרא, זבל, תתביישי, מפונק, מפונקת, בוכן, בוכנית, נמאס לי, אני אכה אותך, אני אחטוף לך, תיכף תקבלי, מכות, סטירה, אל תבכה, אל תבכי, תעמוד בפינה, תעמדי בפינה, ילד רע, ילדה רעה, אף אחד לא אוהב אותך"
 _models = {}
 DRIVE = os.getenv("DRIVE_DIR", "/content/drive/MyDrive/recordings")
-
 
 
 def drive_files():
@@ -47,8 +48,9 @@ def hms(t):
     return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}"
 
 
-def load(path):
-    out = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "s16le", "-ac", "1", "-ar", str(SR), "-"],
+def load(path, af=None):
+    cmd = ["ffmpeg", "-v", "error", "-i", path] + (["-af", af] if af else [])
+    out = subprocess.run(cmd + ["-f", "s16le", "-ac", "1", "-ar", str(SR), "-"],
                          capture_output=True, check=True).stdout
     return np.frombuffer(out, np.int16)
 
@@ -105,8 +107,14 @@ def transcribe(pcm, spans, progress):
     wh, segs = whisper(), []
     for k, (a, b) in enumerate(spans):
         x = pcm[int(a * SR):int(b * SR)].astype(np.float32) / 32768
-        it, _ = wh.transcribe(x, language="he", vad_filter=True, beam_size=5, condition_on_previous_text=False)
-        segs += [(a + s.start, a + s.end, s.text.strip()) for s in it]
+        it, _ = wh.transcribe(x, language="he", vad_filter=True, beam_size=5, condition_on_previous_text=False,
+                              no_speech_threshold=0.5, log_prob_threshold=-1.0)
+        for s in it:
+            t = s.text.strip()
+            if (not t or s.avg_logprob < -1.0 or s.no_speech_prob > 0.6 or s.compression_ratio > 2.4
+                    or BAD.search(t)):
+                continue  # סינון המצאות של המודל
+            segs.append((a + s.start, a + s.end, t))
         progress(0.2 + 0.75 * (k + 1) / len(spans), desc="מתמלל")
     return segs
 
@@ -138,10 +146,13 @@ def run(f, d, url, thr, full, kws, progress=gr.Progress()):
         spans = [[o, min(dur, o + 600)] for o in range(0, int(dur), 600)]
     else:
         spans = merge([(max(0, e["s"] - 12), min(dur, e["e"] + 12)) for e in ev])
-    segs = transcribe(pcm, spans, progress) if spans else []
+    segs = transcribe(load(path, AF), spans, progress) if spans else []
     words = [w.strip() for w in re.split(r"[,\n]", kws) if w.strip()]
+    # התאמה למילה שלמה, עם אפשרות לאותיות שימוש (ה, ו, ב, ל...) לפני מילים של 3 אותיות ומעלה
+    pats = [(w, re.compile(r"(?<![א-ת])" + ("[והבלכמש]{0,2}" if len(w) >= 3 else "") + re.escape(w) + r"(?![א-ת])"))
+            for w in words]
     for a, b, t in segs:
-        hit = [w for w in words if w in t]
+        hit = [w for w, p in pats if p.search(t)]
         if hit:
             ev.append(dict(s=a, e=b, label="מילה חשודה: " + hit[0], lv=1, sc=0, pk=1, n=1))
     ev.sort(key=lambda e: e["s"])
@@ -161,7 +172,7 @@ def run(f, d, url, thr, full, kws, progress=gr.Progress()):
         fh.write("\n".join(f"[{hms(a)}] {t}" for a, b, t in segs))
     choices = [f"#{e['id']} | {hms(e['s'])} | {e['label']}" for e in ev]
     state = dict(path=path, ev=ev, segs=segs)
-    return fig, rows, gr.update(choices=choices, value=None), txt, state, f"נמצאו {len(ev)} רגעים לבדיקה"
+    return fig, rows, gr.update(choices=choices, value=None), txt, state, f"נמצאו {len(ev)} רגעים לבדיקה. תמלול: {WHISPER} על {'GPU' if GPU else 'מעבד רגיל'}"
 
 
 def pick(choice, state):
