@@ -1,0 +1,6 @@
+gradio>=4.40
+faster-whisper
+tensorflow
+tensorflow_hub
+matplotlib
+numpy
