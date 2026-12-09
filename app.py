@@ -15,7 +15,7 @@ GPU = subprocess.run("nvidia-smi", shell=True, capture_output=True).returncode =
 WHISPER = os.getenv("WHISPER_MODEL", "ivrit-ai/whisper-large-v3-turbo-ct2" if GPU else "small")
 TARGETS = {"Screaming": "צרחה", "Shout": "צעקה", "Yell": "צעקה", "Baby cry, infant cry": "בכי",
            "Crying, sobbing": "בכי", "Whimper": "יבבה", "Wail, moan": "יללה", "Slap, smack": "חבטה או סטירה"}
-KEYWORDS = "תשתוק, שתוק, שתקי, סתום, מטומטם, טיפש, תפסיק לבכות, אני אתן לך, מכה, תיכף תקבל"
+KEYWORDS = ״תשתוק, שתוק, שתקי, סתום, מטומטם, טיפש, תפסיק לבכות, אני אתן לך, מכה, תיכף תקבל, אורי, שקט, מטומטמת , טיפשה ,  די , רע, מעצבן, מעצבנת״ 
 _models = {}
 
 
