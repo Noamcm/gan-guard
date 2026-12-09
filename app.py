@@ -1,5 +1,5 @@
 """סורק הקלטות גן: YAMNet מזהה צרחות/בכי, Whisper מתמלל עברית, ואפשר לשמוע כל רגע חשוד."""
-import os, re, csv, subprocess, tempfile
+import os, re, csv, glob, subprocess, tempfile
 import numpy as np
 import gradio as gr
 import matplotlib
@@ -15,8 +15,14 @@ GPU = subprocess.run("nvidia-smi", shell=True, capture_output=True).returncode =
 WHISPER = os.getenv("WHISPER_MODEL", "ivrit-ai/whisper-large-v3-turbo-ct2" if GPU else "small")
 TARGETS = {"Screaming": "צרחה", "Shout": "צעקה", "Yell": "צעקה", "Baby cry, infant cry": "בכי",
            "Crying, sobbing": "בכי", "Whimper": "יבבה", "Wail, moan": "יללה", "Slap, smack": "חבטה או סטירה"}
-KEYWORDS = ״תשתוק, שתוק, שתקי, סתום, מטומטם, טיפש, תפסיק לבכות, אני אתן לך, מכה, תיכף תקבל, אורי, שקט, מטומטמת , טיפשה ,  די , רע, מעצבן, מעצבנת״ 
+KEYWORDS = ״תשתוק, שתוק, שתקי, סתום, מטומטם, טיפש, תפסיק לבכות, אני אתן לך, מכה, תיכף תקבל, אורי, שקט, מטומטמת, טיפשה, די, רע, רעה, מעצבן, מעצבנת״ 
 _models = {}
+DRIVE = os.getenv("DRIVE_DIR", "/content/drive/MyDrive/recordings")
+
+
+def drive_files():
+    return sorted(p for p in glob.glob(DRIVE + "/*")
+                  if p.lower().endswith((".mp3", ".m4a", ".wav", ".aac", ".ogg", ".mp4", ".flac")))
 
 
 def yamnet():
@@ -104,10 +110,10 @@ def transcribe(pcm, spans, progress):
     return segs
 
 
-def run(f, thr, full, kws, progress=gr.Progress()):
-    if not f:
+def run(f, d, thr, full, kws, progress=gr.Progress()):
+    if not (f or d):
         raise gr.Error("בחרו קובץ הקלטה")
-    path = f if isinstance(f, str) else f.name
+    path = d or (f if isinstance(f, str) else f.name)
     progress(0, desc="טוען את ההקלטה")
     pcm = load(path)
     dur = len(pcm) / SR
@@ -159,6 +165,9 @@ with gr.Blocks(title="סורק הקלטות גן") as demo:
     gr.Markdown("# סורק הקלטות גן\nמעלים הקלטה ארוכה ומקבלים רשימת רגעים לבדיקה, עם נגן ותמלול לכל רגע.")
     st = gr.State()
     f = gr.File(label="קובץ הקלטה", file_types=["audio"])
+    dd = gr.Dropdown(choices=drive_files(), label="או בחרו הקלטה מתיקיית recordings ב-Google Drive")
+    rf = gr.Button("רענון רשימת הקבצים מהדרייב", size="sm")
+    rf.click(lambda: gr.update(choices=drive_files()), None, dd)
     thr = gr.Slider(0.15, 0.7, 0.35, step=0.05, label="סף זיהוי (נמוך יותר = יותר התראות)")
     full = gr.Checkbox(label="תמלל את כל היום (איטי יותר, מאפשר חיפוש מילים בכל ההקלטה)")
     kws = gr.Textbox(KEYWORDS, label="מילים לחיפוש בתמלול, מופרדות בפסיק")
@@ -170,7 +179,7 @@ with gr.Blocks(title="סורק הקלטות גן") as demo:
     clip = gr.Audio(label="הקטע", type="filepath")
     seg = gr.Textbox(label="תמלול סביב הרגע", lines=6)
     dl = gr.File(label="תמלול מלא")
-    go.click(run, [f, thr, full, kws], [plot, table, sel, dl, st, info])
+    go.click(run, [f, dd, thr, full, kws], [plot, table, sel, dl, st, info])
     sel.change(pick, [sel, st], [clip, seg])
 
 if __name__ == "__main__":
